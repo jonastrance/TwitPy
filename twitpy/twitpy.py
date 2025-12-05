@@ -9,6 +9,12 @@ from .login_util import login_user
 from .print_log_writer import log_follower_num
 from .follow_util import FollowUtil
 from .unfollow_util import UnfollowUtil
+from .like_util import LikeUtil
+from .retweet_util import RetweetUtil
+from .dm_util import DMUtil
+from .safety_config import SafetyConfig
+from .session_store import SessionStore
+from .rate_limiter import RateLimiter
 
 LOGGER = get_logger()
 ARGS = parse_args()
@@ -16,7 +22,18 @@ ARGS = parse_args()
 class TwitPy:
     """Class to be instantiated to use the script"""
 
-    def __init__(self, username=None, password=None, nogui=False, chrome_path="./assets/chromedriver"):
+    def __init__(self, username=None, password=None, nogui=False, 
+                 chrome_path="./assets/chromedriver", safety_config=None):
+        """
+        Initialize TwitPy.
+        
+        Args:
+            username: Twitter username or email
+            password: Twitter password
+            nogui: Run in headless mode (for servers)
+            chrome_path: Path to chromedriver executable
+            safety_config: Optional SafetyConfig instance for rate limiting
+        """
         if nogui:
             self.display = Display(visible=0, size=(800, 600))
             self.display.start()
@@ -54,10 +71,22 @@ class TwitPy:
         self.nogui = nogui
 
         self.followed = 0
+        self.liked = 0
+        self.retweeted = 0
+        self.dms_sent = 0
 
         self.ignore_users = []
 
         self.aborting = False
+        
+        # Initialize safety infrastructure
+        self.safety_config = safety_config or SafetyConfig()
+        self.session_store = SessionStore(username)
+        self.rate_limiter = RateLimiter(
+            self.session_store,
+            self.safety_config,
+            logger=LOGGER
+        )
 
     def login(self):
         """Used to login the user either with the username and password"""
@@ -129,6 +158,322 @@ class TwitPy:
             LOGGER.info("New unfollowed {}".format(new_unfollowed))
 
         return self
+
+    # ==================== NEW LIKE METHODS ====================
+
+    def like_from_hashtag(self, hashtag, amount=50, search_type='latest'):
+        """
+        Like tweets from a hashtag search.
+        
+        Args:
+            hashtag: Hashtag to search (with or without #)
+            amount: Maximum number of tweets to like
+            search_type: One of 'top', 'latest'
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Starting to like {amount} tweets from #{hashtag}")
+        self.logFile.write(f"Liking tweets from #{hashtag}\n")
+
+        like_util = LikeUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.liked = like_util.like_from_hashtag(hashtag, search_type)
+        
+        LOGGER.info(f"Liked {self.liked} tweets from #{hashtag}")
+        self.logFile.write(f"Liked {self.liked} tweets\n")
+
+        return self
+
+    def like_from_keyword(self, keyword, amount=50, search_type='latest'):
+        """
+        Like tweets from a keyword search.
+        
+        Args:
+            keyword: Keyword or phrase to search
+            amount: Maximum number of tweets to like
+            search_type: One of 'top', 'latest'
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Starting to like {amount} tweets with keyword: {keyword}")
+        self.logFile.write(f"Liking tweets with keyword: {keyword}\n")
+
+        like_util = LikeUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.liked = like_util.like_from_keyword(keyword, search_type)
+        
+        LOGGER.info(f"Liked {self.liked} tweets with keyword: {keyword}")
+        self.logFile.write(f"Liked {self.liked} tweets\n")
+
+        return self
+
+    def like_from_timeline(self, username=None, amount=50):
+        """
+        Like tweets from a user's timeline or home timeline.
+        
+        Args:
+            username: Twitter username to get timeline from.
+                     If None, uses home timeline.
+            amount: Maximum number of tweets to like
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        target = username if username else "home timeline"
+        LOGGER.info(f"Starting to like {amount} tweets from {target}")
+        self.logFile.write(f"Liking tweets from {target}\n")
+
+        like_util = LikeUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.liked = like_util.like_from_timeline(username)
+        
+        LOGGER.info(f"Liked {self.liked} tweets from {target}")
+        self.logFile.write(f"Liked {self.liked} tweets\n")
+
+        return self
+
+    # ==================== NEW RETWEET METHODS ====================
+
+    def retweet_from_hashtag(self, hashtag, amount=25, search_type='latest'):
+        """
+        Retweet tweets from a hashtag search.
+        
+        Args:
+            hashtag: Hashtag to search (with or without #)
+            amount: Maximum number of tweets to retweet
+            search_type: One of 'top', 'latest'
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Starting to retweet {amount} tweets from #{hashtag}")
+        self.logFile.write(f"Retweeting tweets from #{hashtag}\n")
+
+        retweet_util = RetweetUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.retweeted = retweet_util.retweet_from_hashtag(hashtag, search_type)
+        
+        LOGGER.info(f"Retweeted {self.retweeted} tweets from #{hashtag}")
+        self.logFile.write(f"Retweeted {self.retweeted} tweets\n")
+
+        return self
+
+    def retweet_from_keyword(self, keyword, amount=25, search_type='latest'):
+        """
+        Retweet tweets from a keyword search.
+        
+        Args:
+            keyword: Keyword or phrase to search
+            amount: Maximum number of tweets to retweet
+            search_type: One of 'top', 'latest'
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Starting to retweet {amount} tweets with keyword: {keyword}")
+        self.logFile.write(f"Retweeting tweets with keyword: {keyword}\n")
+
+        retweet_util = RetweetUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.retweeted = retweet_util.retweet_from_keyword(keyword, search_type)
+        
+        LOGGER.info(f"Retweeted {self.retweeted} tweets with keyword: {keyword}")
+        self.logFile.write(f"Retweeted {self.retweeted} tweets\n")
+
+        return self
+
+    def retweet_from_timeline(self, username=None, amount=25):
+        """
+        Retweet tweets from a user's timeline or home timeline.
+        
+        Args:
+            username: Twitter username to get timeline from.
+                     If None, uses home timeline.
+            amount: Maximum number of tweets to retweet
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        target = username if username else "home timeline"
+        LOGGER.info(f"Starting to retweet {amount} tweets from {target}")
+        self.logFile.write(f"Retweeting tweets from {target}\n")
+
+        retweet_util = RetweetUtil(
+            self.browser, amount, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        self.retweeted = retweet_util.retweet_from_timeline(username)
+        
+        LOGGER.info(f"Retweeted {self.retweeted} tweets from {target}")
+        self.logFile.write(f"Retweeted {self.retweeted} tweets\n")
+
+        return self
+
+    # ==================== NEW DM METHODS ====================
+
+    def send_dm(self, username, message):
+        """
+        Send a direct message to a user.
+        
+        Args:
+            username: Twitter username (without @)
+            message: Message text to send
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Sending DM to {username}")
+        self.logFile.write(f"Sending DM to {username}\n")
+
+        dm_util = DMUtil(
+            self.browser, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        if dm_util.send_dm(username, message):
+            self.dms_sent += 1
+            self.logFile.write(f"Successfully sent DM to {username}\n")
+        else:
+            self.logFile.write(f"Failed to send DM to {username}\n")
+
+        return self
+
+    def send_dm_to_list(self, usernames, message):
+        """
+        Send the same message to multiple users.
+        
+        Args:
+            usernames: List of Twitter usernames
+            message: Message text to send to all users
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Sending DM to {len(usernames)} users")
+        self.logFile.write(f"Sending DM to {len(usernames)} users\n")
+
+        dm_util = DMUtil(
+            self.browser, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        sent = dm_util.send_dm_to_list(usernames, message)
+        self.dms_sent += sent
+        
+        LOGGER.info(f"Successfully sent {sent} DMs")
+        self.logFile.write(f"Successfully sent {sent} DMs\n")
+
+        return self
+
+    def send_dm_to_new_followers(self, message, count=10):
+        """
+        Send a welcome DM to recent followers.
+        
+        Args:
+            message: Welcome message to send
+            count: Maximum number of followers to message
+            
+        Returns:
+            self for method chaining
+        """
+        if self.aborting:
+            return self
+
+        LOGGER.info(f"Sending welcome DM to up to {count} new followers")
+        self.logFile.write(f"Sending welcome DM to new followers\n")
+
+        dm_util = DMUtil(
+            self.browser, self.rate_limiter,
+            logger=LOGGER, debug=ARGS.debug
+        )
+        
+        sent = dm_util.send_dm_to_new_followers(message, count)
+        self.dms_sent += sent
+        
+        LOGGER.info(f"Successfully sent {sent} welcome DMs")
+        self.logFile.write(f"Successfully sent {sent} welcome DMs\n")
+
+        return self
+
+    # ==================== STATUS METHODS ====================
+
+    def get_rate_limit_status(self):
+        """
+        Get current rate limit status for all actions.
+        
+        Returns:
+            self for method chaining (prints status to log)
+        """
+        status = self.rate_limiter.get_status()
+        
+        LOGGER.info("=" * 40)
+        LOGGER.info("Rate Limit Status:")
+        for action, info in status.items():
+            LOGGER.info(f"  {action}:")
+            LOGGER.info(f"    Hourly: {info['hourly_used']}/{info['hourly_used'] + info['hourly_remaining']}")
+            LOGGER.info(f"    Daily: {info['daily_used']}/{info['daily_used'] + info['daily_remaining']}")
+            if not info['can_perform']:
+                LOGGER.info(f"    BLOCKED: {info['blocked_reason']}")
+        LOGGER.info("=" * 40)
+        
+        return self
+
+    def get_session_stats(self):
+        """
+        Get statistics for the current session.
+        
+        Returns:
+            Dict with session statistics
+        """
+        return {
+            'followed': self.followed,
+            'liked': self.liked,
+            'retweeted': self.retweeted,
+            'dms_sent': self.dms_sent,
+            'rate_limits': self.rate_limiter.get_status(),
+        }
 
     def end(self):
         """Closes the current session"""
